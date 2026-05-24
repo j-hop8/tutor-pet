@@ -1,0 +1,82 @@
+[
+  {
+    "word": "経済",
+    "reading": "けいざい",
+    "example_sentence": "日本の経済は着実に成長しています。",
+    "translation": "Japan's economy is steadily growing.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "環境",
+    "reading": "かんきょう",
+    "example_sentence": "環境を守るために、再生可能エネルギーが重要です。",
+    "translation": "Renewable energy is important to protect the environment.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "技術",
+    "reading": "ぎじゅつ",
+    "example_sentence": "新しい技術が私たちの生活を変えています。",
+    "translation": "New technology is changing our lives.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "影響",
+    "reading": "えいきょう",
+    "example_sentence": "気候変動は世界中に影響を与えています。",
+    "translation": "Climate change is affecting the whole world.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "政府",
+    "reading": "せいふ",
+    "example_sentence": "政府は新しい政策を発表しました。",
+    "translation": "The government announced a new policy.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "社会",
+    "reading": "しゃかい",
+    "example_sentence": "社会のために貢献することが大切です。",
+    "translation": "It is important to contribute to society.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "問題",
+    "reading": "もんだい",
+    "example_sentence": "この問題を解決するために協力が必要です。",
+    "translation": "Cooperation is needed to solve this problem.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "情報",
+    "reading": "じょうほう",
+    "example_sentence": "インターネットで最新の情報を集めます。",
+    "translation": "I gather the latest information on the internet.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "計画",
+    "reading": "けいかく",
+    "example_sentence": "来年の旅行計画を立てています。",
+    "translation": "I am making travel plans for next year.",
+    "url": null,
+    "title": "sample"
+  },
+  {
+    "word": "発展",
+    "reading": "はってん",
+    "example_sentence": "アジアの国々は急速に発展しています。",
+    "translation": "Countries in Asia are developing rapidly.",
+    "url": null,
+    "title": "sample"
+  }
+]

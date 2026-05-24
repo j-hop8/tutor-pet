@@ -1,0 +1,315 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize, PhysicalPosition } from "@tauri-apps/api/dpi";
+import { useVocabCard } from "../hooks/useVocabCard";
+import { useSettingsStore } from "../store/settingsStore";
+import PetImage from "../components/VocabCard/PetImage";
+import WordDisplay from "../components/VocabCard/WordDisplay";
+import ExampleSentence from "../components/VocabCard/ExampleSentence";
+import TypingInput from "../components/VocabCard/TypingInput";
+
+const FOLDER_PREFIX = "folder:";
+
+export default function VocabCard() {
+  const { card, loading, fetchNext, markReviewed } = useVocabCard();
+  const { settings, loadSettings, loaded } = useSettingsStore();
+  const [resolvedPetPath, setResolvedPetPath] = useState(settings.pet_image_path);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Tracks whether we already tried auto-starting a random article (prevents infinite retry)
+  const [randomAttempted, setRandomAttempted] = useState(false);
+
+  const { langSetting } = useSettingsStore();
+  const practiceUrl = langSetting("practice_article_url");
+  const isPractice = !!practiceUrl;
+
+  useEffect(() => {
+    if (!loaded) loadSettings();
+  }, [loaded, loadSettings]);
+
+  // In random mode: when there's no card and no active practice, auto-start a random article.
+  // Reset the attempt flag whenever a card appears so it can fire again later.
+  useEffect(() => {
+    if (card) { setRandomAttempted(false); return; }
+    if (loading || isPractice || randomAttempted) return;
+    if (langSetting("practice_mode") !== "random") return;
+    setRandomAttempted(true);
+    invoke<boolean>("start_random_article_practice").then((found) => {
+      if (found) loadSettings(); // sync practice_article_url into the store
+    });
+  }, [loading, card, isPractice, randomAttempted, loadSettings, langSetting]);
+
+  // When the backend pushes a new card (e.g. practice started from the Settings window),
+  // sync the settings store so isPractice reflects the new practice_article_url.
+  useEffect(() => {
+    const unlisten = listen("vocab-card-ready", () => { loadSettings(); });
+    return () => { unlisten.then(fn => fn()); };
+  }, [loadSettings]);
+
+  // Make window draggable by the background area
+  useEffect(() => {
+    const win = getCurrentWindow();
+    win.setResizable(false).catch(() => {});
+  }, []);
+
+  // Persist window position after each drag
+  useEffect(() => {
+    const win = getCurrentWindow();
+    let timer: ReturnType<typeof setTimeout>;
+    const unlistenPromise = win.onMoved(({ payload: pos }) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        invoke("set_setting", { key: "window_pos_x", value: String(pos.x) });
+        invoke("set_setting", { key: "window_pos_y", value: String(pos.y) });
+      }, 300);
+    });
+    return () => {
+      clearTimeout(timer);
+      unlistenPromise.then((f) => f());
+    };
+  }, []);
+
+  // Auto-resize window height to fit content
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const win = getCurrentWindow();
+    // shadow-2xl extends ~36px below the border box; offsetHeight includes border
+    const SHADOW_CLEARANCE = 36;
+    const observer = new ResizeObserver(() => {
+      const h = el.offsetHeight;
+      if (h <= 0) return;
+      win.outerPosition().then((pos) => {
+        win.setSize(new LogicalSize(420, h + SHADOW_CLEARANCE)).then(() => {
+          win.setPosition(new PhysicalPosition(pos.x, pos.y));
+        });
+      });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [card]);
+
+  // Pick a random pet image from the folder each time the card changes
+  useEffect(() => {
+    const path = settings.pet_image_path;
+    if (path.startsWith(FOLDER_PREFIX)) {
+      const folder = path.slice(FOLDER_PREFIX.length);
+      invoke<string | null>("get_random_pet_image", { folder }).then((p) => {
+        if (p) setResolvedPetPath(p);
+      });
+    } else {
+      setResolvedPetPath(path);
+    }
+  }, [card?.id, settings.pet_image_path]);
+
+  const startDrag = (e: React.MouseEvent) => {
+    if (e.button === 0) getCurrentWindow().startDragging();
+  };
+
+  const handleDismiss = async () => {
+    if (card) {
+      await markReviewed(card.id);
+    }
+    await fetchNext();
+    if (!isPractice) await invoke("hide_card_window");
+  };
+
+  const handleCorrect = async () => {
+    if (card) {
+      await markReviewed(card.id);
+    }
+    const delaySecs = parseInt(settings.nonstop_delay_secs, 10) || 3;
+    await new Promise((r) => setTimeout(r, delaySecs * 1000));
+    await fetchNext();
+  };
+
+  const clearPracticeLocally = () =>
+    useSettingsStore.setState((s) => {
+      const key = `${s.settings.active_language}_practice_article_url` as keyof typeof s.settings;
+      return { settings: { ...s.settings, [key]: "" } };
+    });
+
+  // Stop practice and hide the card window
+  const handleStopPractice = async () => {
+    await invoke("stop_article_practice");
+    clearPracticeLocally();
+  };
+
+  // Round done → drill same article again from scratch
+  const handleAnotherRound = async () => {
+    await invoke("restart_article_round");
+    // vocab-card-ready event will update card state automatically
+  };
+
+  // Round done → randomly pick another article and keep drilling
+  const handleRandomArticle = async () => {
+    await invoke("start_random_article_practice");
+    await loadSettings(); // sync new practice_article_url into the store
+  };
+
+  // Round done → open article URL, then exit practice
+  const handleReadArticle = async () => {
+    if (practiceUrl) await invoke("open_url", { url: practiceUrl });
+    await handleStopPractice();
+  };
+
+  if (loading && !card) {
+    return (
+      <div className="flex items-center justify-center h-[320px] bg-white/90 rounded-2xl">
+        <div className="animate-spin text-2xl">✦</div>
+      </div>
+    );
+  }
+
+  if (!card) {
+    if (isPractice) {
+      return (
+        <div className="flex flex-col items-center justify-center bg-white/95 rounded-2xl gap-4 p-6">
+          <span className="text-4xl">🎉</span>
+          <div className="text-center">
+            <p className="text-gray-700 font-semibold">Round complete!</p>
+            <p className="text-sm text-gray-400 mt-0.5">All words reviewed once.</p>
+          </div>
+          <div className="flex flex-col gap-2 w-full">
+            <button
+              onClick={handleAnotherRound}
+              className="w-full px-4 py-2 btn-accent rounded-lg text-sm font-medium transition-colors"
+            >
+              🔁 Another Round
+            </button>
+            <button
+              onClick={handleReadArticle}
+              className="w-full px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-medium hover:bg-green-600 transition-colors"
+            >
+              📖 Read Article
+            </button>
+            <button
+              onClick={handleRandomArticle}
+              className="w-full px-4 py-2 bg-amber-100 text-amber-700 rounded-lg text-sm font-medium hover:bg-amber-200 transition-colors"
+            >
+              🎲 Try Another Article
+            </button>
+          </div>
+        </div>
+      );
+    }
+    // randomAttempted=true and still no card → no articles exist yet
+    return (
+      <div className="flex flex-col items-center justify-center bg-white/95 rounded-2xl gap-3 p-6">
+        <span className="text-4xl">📭</span>
+        <p className="text-gray-600 font-medium text-center">
+          No articles yet.<br />
+          <span className="text-sm text-gray-400">Use the MCP tool to scrape one.</span>
+        </p>
+        <button
+          onClick={() => invoke("open_settings_window")}
+          className="mt-2 px-4 py-2 btn-accent rounded-lg text-sm transition-colors"
+        >
+          Open Settings
+        </button>
+        <button
+          onClick={() => invoke("hide_card_window")}
+          className="text-xs text-gray-400 hover:text-gray-600 transition-colors"
+        >
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={rootRef} className="flex flex-col bg-white/95 backdrop-blur-sm rounded-2xl shadow-2xl border border-gray-100 animate-fade-in">
+      {/* Practice mode banner */}
+      {isPractice && (
+        <div className="flex items-center justify-between px-3 pt-2 pb-1 accent-soft-bg rounded-t-2xl border-b accent-soft-border shrink-0">
+          <span className="text-[11px] font-medium accent-text truncate">
+            Practicing: {card.title ?? practiceUrl}
+          </span>
+          <button
+            onClick={handleStopPractice}
+            className="text-[10px] accent-text-muted hover-accent-text transition-colors ml-2 shrink-0"
+          >
+            Stop
+          </button>
+        </div>
+      )}
+
+      {/* Title bar: drag area (left) + close button (right) */}
+      <div className="flex items-center px-3 pt-2.5 pb-1 gap-2 select-none shrink-0">
+        <div
+          onMouseDown={startDrag}
+          title="Drag to move"
+          className="flex-1 flex justify-center items-center py-1 cursor-grab active:cursor-grabbing group"
+        >
+          <svg width="24" height="10" viewBox="0 0 24 10" fill="currentColor"
+               className="text-gray-300 group-hover:text-gray-400 transition-colors"
+               style={{ pointerEvents: "none" }}>
+            <circle cx="3"  cy="2" r="1.5" />
+            <circle cx="9"  cy="2" r="1.5" />
+            <circle cx="15" cy="2" r="1.5" />
+            <circle cx="21" cy="2" r="1.5" />
+            <circle cx="3"  cy="8" r="1.5" />
+            <circle cx="9"  cy="8" r="1.5" />
+            <circle cx="15" cy="8" r="1.5" />
+            <circle cx="21" cy="8" r="1.5" />
+          </svg>
+        </div>
+        <button
+          onClick={() => invoke("hide_card_window")}
+          title="Close"
+          className="w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-400 transition-colors text-xs font-bold leading-none shrink-0"
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Content */}
+      <div className="flex flex-col px-5 pb-6 gap-3">
+        {/* Word + pet — same row, same height */}
+        <div className="flex items-start justify-between gap-3">
+          <WordDisplay word={card.word} reading={card.reading} translation={card.translation} language={card.language} />
+          <PetImage petPath={resolvedPetPath} />
+        </div>
+
+        <div className="border-t border-gray-100" />
+
+        {/* Sentence + translation */}
+        <div>
+          <ExampleSentence
+            sentence={card.example_sentence}
+            sentenceTranslation={card.sentence_translation}
+          />
+        </div>
+
+        {/* Bottom row: source link + typing input */}
+        <div className="flex items-center gap-2">
+          {card.url && (
+            <button
+              onClick={() => invoke("open_url", { url: card.url! })}
+              title={card.title ?? card.url}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium btn-accent shadow-sm active:scale-95 transition-all"
+            >
+              <span className="text-base">🔗</span>
+              <span>Source</span>
+            </button>
+          )}
+          <TypingInput
+            key={card.id}
+            word={card.word}
+            language={card.language}
+            onDismiss={handleDismiss}
+            onCorrect={!loaded || settings.interval_mode === "nonstop" || isPractice ? handleCorrect : undefined}
+          />
+        </div>
+
+        {/* Source hint */}
+        {card.title && (
+          <p className="text-[10px] text-gray-300 text-right -mt-1">
+            {card.title}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

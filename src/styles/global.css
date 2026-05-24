@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Accent theme ───────────────────────────────────────────────────────────
+   Change these values to retheme the entire app.                              */
+:root {
+  --accent:        #5c6f68;
+  --accent-hover:  #4a5a54;
+  --accent-soft:   #ecf3f1;
+  --accent-border: #95d9c3;
+  --accent-muted:  #8aa39b;
+  --accent-text:   #5c6f68;
+  --accent-btn-fg: white;
+}
+
+/* Semantic utility classes — used throughout components in place of indigo-* */
+.btn-accent            { background-color: var(--accent); color: var(--accent-btn-fg); }
+.btn-accent:hover      { background-color: var(--accent-hover); }
+.btn-accent:disabled   { opacity: 0.6; }
+.pill-active           { background-color: var(--accent); color: var(--accent-btn-fg); }
+.tab-active            { background-color: var(--accent-soft); color: var(--accent-text); }
+.badge-accent          { background-color: var(--accent-soft); color: var(--accent-text); }
+.accent-text           { color: var(--accent-text); }
+.accent-text-muted     { color: var(--accent-muted); }
+.accent-soft-bg        { background-color: var(--accent-soft); }
+.accent-soft-border    { border-color: var(--accent-border); }
+.accent-progress       { background-color: var(--accent-muted); }
+.accent-checkbox       { accent-color: var(--accent); }
+
+@layer utilities {
+  .focus-accent:focus               { border-color: var(--accent); }
+  .focus-accent-within:focus-within { border-color: var(--accent); }
+  .hover-accent-text:hover          { color: var(--accent-text); }
+  .hover-accent-bg:hover            { background-color: var(--accent-soft); }
+}
+
+@layer components {
+  .select-modern {
+    appearance: none;
+    background-color: white;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M6 8l4 4 4-4' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C%2Fsvg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.6rem center;
+    background-size: 1.1em;
+    padding: 0.375rem 2.25rem 0.375rem 0.75rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.5rem;
+    color: #374151;
+    outline: none;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  }
+  .select-modern:hover {
+    border-color: #d1d5db;
+  }
+  .select-modern:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+/* Remove default body margin/padding for frameless windows */
+* {
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+/* Japanese font stack for jp-class elements */
+.font-jp {
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", sans-serif;
+}
+
+/* Smooth ruby annotations */
+ruby {
+  ruby-align: center;
+}
+rt {
+  font-size: 0.5em;
+  line-height: 2;
+}

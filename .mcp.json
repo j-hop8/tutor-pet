@@ -1,0 +1,8 @@
+{
+    "mcpServers": {
+      "tutor-pet-vocab": {
+        "command": "node",
+        "args": ["/Users/jimmy/Side Project/tutor_pet/mcp_server/index.js"]
+      }
+    }
+  }
