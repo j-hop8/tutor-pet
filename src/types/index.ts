@@ -29,6 +29,8 @@ export interface LanguageProfile {
 
 export interface Settings {
   interval_mode: "timed" | "nonstop" | "pause";
+  // remembered mode to restore when resuming from pause (tray "Show Card")
+  previous_mode: "timed" | "nonstop";
   // timed session mode
   timed_session_mins: string;   // total session length in minutes
   timed_interval_secs: string;  // gap between cards within the session

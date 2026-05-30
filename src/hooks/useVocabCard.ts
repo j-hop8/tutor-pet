@@ -7,13 +7,15 @@ export function useVocabCard() {
   const [card, setCard] = useState<VocabItem | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchNext = useCallback(async () => {
+  const fetchNext = useCallback(async (): Promise<VocabItem | null> => {
     try {
       setLoading(true);
       const next = await invoke<VocabItem | null>("get_next_card");
       setCard(next);
+      return next;
     } catch (e) {
       console.error(e);
+      return null;
     } finally {
       setLoading(false);
     }

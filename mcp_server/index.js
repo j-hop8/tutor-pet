@@ -19,6 +19,7 @@ import {
 
 import {
   checkUrlExists,
+  countArticlesToday,
   getArticleGroups,
   getSetting,
   getUserLanguages,
@@ -37,8 +38,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: "get_user_languages",
       description:
         "Returns all languages the user is studying, with their translation target, " +
-        "max vocab limit, current pending (unreviewed) count, and whether the capacity is reached. " +
-        "Call this FIRST before any scraping to check which languages still have room for new vocabulary.",
+        "today's article count vs the per-day article limit, and whether the daily limit is reached. " +
+        "Call this FIRST before any scraping to check which languages still have room today. " +
+        "Capacity is based ONLY on how many articles were imported today — the number of " +
+        "pending/unreviewed words does NOT block importing.",
       inputSchema: { type: "object", properties: {}, required: [] },
     },
     {
@@ -174,17 +177,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const lines = [`User Languages (${langs.length}):\n`];
       for (const l of langs) {
         const status = l.capacity_reached
-          ? `FULL (${l.pending_count}/${l.max_vocab_count} pending)`
-          : `${l.pending_count}/${l.max_vocab_count} pending — room for ${l.max_vocab_count - l.pending_count} more`;
+          ? `FULL (${l.articles_today}/${l.max_articles_per_day} articles imported today — daily limit reached)`
+          : `${l.articles_today}/${l.max_articles_per_day} articles today — room for ${l.remaining} more today`;
         lines.push(
           `${l.flag} ${l.label} (id: ${l.id})\n` +
           `  translate_into: ${l.translate_language}\n` +
-          `  capacity: ${status}`
+          `  capacity: ${status}\n` +
+          `  (${l.pending_count} words pending review — informational only, does NOT block importing)`
         );
       }
       const allFull = langs.every((l) => l.capacity_reached);
       if (allFull) {
-        lines.push("\nAll languages are at capacity. No scraping needed.");
+        lines.push("\nAll languages have reached today's article limit. No scraping needed — try again tomorrow or raise the limit in Settings → Import.");
       }
       return ok(lines.join("\n"));
     } catch (e) {
@@ -201,7 +205,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           `No article links found at ${url}. Try passing a direct article URL instead.`
         );
       }
-      const lines = [`Found ${links.length} article links at ${url}:\n`];
+      const lang = getSetting("active_language") ?? "japanese";
+      const maxPerDay = parseInt(
+        getSetting(`${lang}_max_articles_per_day`) ?? "5",
+        10
+      );
+      const articlesToday = countArticlesToday(lang);
+      const remaining = Math.max(0, maxPerDay - articlesToday);
+      const lines = [
+        `Found ${links.length} article links at ${url}.`,
+        `Daily quota for ${lang}: ${articlesToday}/${maxPerDay} imported today — ` +
+          `import up to ${remaining} more new article(s) now (ignore the pending-word backlog).\n`,
+      ];
       links.forEach((link, i) => {
         const already = checkUrlExists(link.url) ? " [already imported]" : "";
         lines.push(`${i + 1}. ${link.title}${already}\n   ${link.url}`);
@@ -215,6 +230,21 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (name === "scrape_article") {
     const { url, language_id } = args;
 
+    const lang = language_id ?? getSetting("active_language") ?? "japanese";
+    const maxPerDay = parseInt(
+      getSetting(`${lang}_max_articles_per_day`) ?? "5",
+      10
+    );
+    const articlesToday = countArticlesToday(lang);
+    if (articlesToday >= maxPerDay) {
+      return ok(
+        `daily_limit_reached=true\n` +
+          `Daily article limit reached for ${lang}: ` +
+          `${articlesToday}/${maxPerDay} articles already imported today. ` +
+          "Stop importing for this language — try again tomorrow or raise the limit in Settings → Import."
+      );
+    }
+
     if (checkUrlExists(url)) {
       return ok(
         `already_imported=true\n` +
@@ -226,10 +256,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       const { title, body } = await scrapeArticle(url);
 
-      const activeLang =
-        language_id ?? getSetting("active_language") ?? "japanese";
       const translateLang =
-        getSetting(`${activeLang}_translate_language`) ?? "auto";
+        getSetting(`${lang}_translate_language`) ?? "auto";
       const langNote =
         translateLang === "auto"
           ? "Let Claude decide the best translation language based on the article."
@@ -238,7 +266,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return ok(
         `title: ${title}\n` +
           `url: ${url}\n` +
-          `language_id: ${activeLang}\n` +
+          `language_id: ${lang}\n` +
           `translation_language: ${translateLang} (${langNote})\n` +
           `body_length: ${body.length} chars\n` +
           `\n---ARTICLE BODY---\n${body}`

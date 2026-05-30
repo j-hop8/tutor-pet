@@ -35,6 +35,22 @@ pub fn get_next_card(conn: &Connection) -> anyhow::Result<Option<VocabItem>> {
         return get_next_article_card(conn, &url, &round_start);
     }
 
+    // No active session. In "by_article" mode (the default), auto-start a round on
+    // the newest article that still has unreviewed words so the round-complete popup
+    // fires during normal scheduled review — not only when the Practice button is pressed.
+    let mode = get_setting(conn, &format!("{}_practice_mode", lang))?
+        .unwrap_or_else(|| "by_article".to_string());
+    if mode == "by_article" {
+        if let Some(url) = get_next_by_article_url(conn)? {
+            let now = now_local(conn)?;
+            set_setting(conn, &practice_key, &url)?;
+            set_setting(conn, "practice_round_start_at", &now)?;
+            return get_next_article_card(conn, &url, &now);
+        }
+    }
+
+    // Fallback: least-recently-reviewed word across the whole language
+    // (no articles, or every article already fully reviewed).
     let mut stmt = conn.prepare(
         "SELECT id, word, reading, example_sentence, translation, sentence_translation,
                 url, title, language, review_count, last_reviewed_at, created_at
@@ -68,6 +84,25 @@ pub fn now_local(conn: &Connection) -> anyhow::Result<String> {
     Ok(conn.query_row(
         "SELECT datetime('now', 'localtime')", [], |r| r.get(0),
     )?)
+}
+
+/// Pick the next article to drill in "by_article" mode: the most recently
+/// scraped article that still has at least one unreviewed word.
+/// Returns None when no article has unreviewed words (all caught up, or the
+/// active language has no article-sourced vocab) — callers fall back to the
+/// generic least-recently-reviewed query.
+pub fn get_next_by_article_url(conn: &Connection) -> anyhow::Result<Option<String>> {
+    let lang = active_language(conn)?;
+    let url: Option<String> = conn.query_row(
+        "SELECT url FROM vocabulary_items
+         WHERE url IS NOT NULL AND url != '' AND language = ?1 AND last_reviewed_at IS NULL
+         GROUP BY url
+         ORDER BY MIN(created_at) DESC
+         LIMIT 1",
+        params![lang],
+        |r| r.get(0),
+    ).ok();
+    Ok(url)
 }
 
 /// Pick a random article URL.

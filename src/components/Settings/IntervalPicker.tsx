@@ -1,12 +1,11 @@
-import { useState, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../../store/settingsStore";
 
-type Mode = "timed" | "nonstop" | "pause";
+type Mode = "timed" | "nonstop";
 
 const MODES: { value: Mode; label: string; desc: string }[] = [
-  { value: "timed", label: "Timed", desc: "Study session with a fixed end time" },
-  { value: "nonstop", label: "Nonstop", desc: "Keep going after each correct answer" },
-  { value: "pause", label: "Pause", desc: "Stop showing cards" },
+  { value: "timed", label: "Timed", desc: "Cards pop up on a fixed interval" },
+  { value: "nonstop", label: "Nonstop", desc: "Next card appears shortly after each correct answer" },
 ];
 
 // Session duration options (minutes)
@@ -19,71 +18,45 @@ const SESSION_OPTS = [
   { label: "4h",  value: 240 },
 ];
 
-// Card interval options within a session (seconds)
+// Card interval / nonstop delay options (seconds) — shared between modes
 const INTERVAL_OPTS = [
-  { label: "10s",  value: 10 },
-  { label: "30s",  value: 30 },
+  { label: "0.1s", value: 0.1 },
   { label: "1m",   value: 60 },
   { label: "5m",   value: 300 },
   { label: "10m",  value: 600 },
   { label: "15m",  value: 900 },
   { label: "30m",  value: 1800 },
+  { label: "1h",   value: 3600 },
 ];
 
-// Nonstop delay options (seconds)
-const NONSTOP_OPTS = [
-  { label: "1s",  value: 1 },
-  { label: "3s",  value: 3 },
-  { label: "10s", value: 10 },
-  { label: "30s", value: 30 },
-  { label: "1m",  value: 60 },
-  { label: "5m",  value: 300 },
-  { label: "10m", value: 600 },
-  { label: "15m", value: 900 },
-  { label: "30m", value: 1800 },
-  { label: "1h",  value: 3600 },
-];
-
-function nowSecs() {
-  return Math.floor(Date.now() / 1000);
-}
-
-function fmtRemaining(endAt: number): string {
-  const secs = endAt - nowSecs();
-  if (secs <= 0) return "Session ended";
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const s = secs % 60;
-  if (h > 0) return `${h}h ${m}m remaining`;
-  if (m > 0) return `${m}m ${s}s remaining`;
-  return `${s}s remaining`;
-}
+const NONSTOP_OPTS = INTERVAL_OPTS;
 
 export default function IntervalPicker() {
   const { settings, updateSetting } = useSettingsStore();
-  const mode = (settings.interval_mode ?? "timed") as Mode;
+  // Treat "pause" as a state owned by the VocabCard ✕ button — the picker still
+  // shows the underlying mode so changes don't get lost while paused.
+  const storedMode = settings.interval_mode;
+  const mode: Mode = storedMode === "nonstop" ? "nonstop" : "timed";
   const sessionMins = parseInt(settings.timed_session_mins, 10) || 60;
-  const intervalSecs = parseInt(settings.timed_interval_secs, 10) || 300;
-  const sessionEndAt = parseInt(settings.timed_session_end_at, 10) || 0;
-  const nonstopDelay = parseInt(settings.nonstop_delay_secs, 10) || 3;
+  const intervalSecs = parseFloat(settings.timed_interval_secs) || 300;
+  const nonstopDelay = parseFloat(settings.nonstop_delay_secs) || 1;
 
-  const [, forceUpdate] = useState(0);
-  const sessionActive = sessionEndAt > nowSecs();
-
-  // Re-render every second to update the countdown display
-  useEffect(() => {
-    if (!sessionActive) return;
-    const id = setInterval(() => forceUpdate((n) => n + 1), 1000);
-    return () => clearInterval(id);
-  }, [sessionActive, sessionEndAt]);
-
-  const startSession = () => {
-    const end = nowSecs() + sessionMins * 60;
-    updateSetting("timed_session_end_at", String(end));
+  // Param change that affects the running countdown — apply it immediately
+  // unless the system is paused.
+  const updateInterval = async (key: keyof typeof settings, value: string) => {
+    await updateSetting(key, value);
+    if (settings.interval_mode !== "pause") {
+      await invoke("reset_countdown");
+    }
   };
 
-  const stopSession = () => {
-    updateSetting("timed_session_end_at", "0");
+  const setMode = async (next: Mode) => {
+    await updateSetting("interval_mode", next);
+    // If user picks a mode while system is running, recompute the countdown so
+    // the new mode's interval applies immediately.
+    if (storedMode !== "pause") {
+      await invoke("reset_countdown");
+    }
   };
 
   return (
@@ -95,7 +68,7 @@ export default function IntervalPicker() {
           {MODES.map((m) => (
             <button
               key={m.value}
-              onClick={() => updateSetting("interval_mode", m.value)}
+              onClick={() => setMode(m.value)}
               title={m.desc}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all border
                 ${mode === m.value
@@ -107,9 +80,14 @@ export default function IntervalPicker() {
             </button>
           ))}
         </div>
+        {storedMode === "pause" && (
+          <p className="text-[11px] text-gray-400 italic">
+            Paused. Click the tray icon → “Show Card” to resume.
+          </p>
+        )}
       </div>
 
-      {/* Timed: session duration + interval + start/stop */}
+      {/* Timed: session duration + interval */}
       {mode === "timed" && (
         <div className="space-y-4">
           {/* Session duration */}
@@ -139,7 +117,7 @@ export default function IntervalPicker() {
               {INTERVAL_OPTS.map(({ label, value }) => (
                 <button
                   key={value}
-                  onClick={() => updateSetting("timed_interval_secs", String(value))}
+                  onClick={() => updateInterval("timed_interval_secs", String(value))}
                   className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all border
                     ${intervalSecs === value
                       ? "pill-active border-transparent shadow-sm"
@@ -150,43 +128,6 @@ export default function IntervalPicker() {
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Session status + start/stop */}
-          <div className={`rounded-xl border p-3 flex items-center justify-between gap-3
-            ${sessionActive ? "border-green-200 bg-green-50" : "border-gray-200 bg-gray-50"}`}
-          >
-            <div>
-              {sessionActive ? (
-                <>
-                  <p className="text-xs font-semibold text-green-700">Session active</p>
-                  <p className="text-xs text-green-600">{fmtRemaining(sessionEndAt)}</p>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs font-semibold text-gray-600">No active session</p>
-                  <p className="text-xs text-gray-400">
-                    Start a {SESSION_OPTS.find(o => o.value === sessionMins)?.label ?? `${sessionMins}m`} session
-                    {" "}with cards every {INTERVAL_OPTS.find(o => o.value === intervalSecs)?.label ?? `${intervalSecs}s`}
-                  </p>
-                </>
-              )}
-            </div>
-            {sessionActive ? (
-              <button
-                onClick={stopSession}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white border border-red-200 text-red-500 hover:bg-red-50 transition-colors"
-              >
-                Stop
-              </button>
-            ) : (
-              <button
-                onClick={startSession}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium btn-accent transition-colors shadow-sm"
-              >
-                Start
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -203,7 +144,7 @@ export default function IntervalPicker() {
             {NONSTOP_OPTS.map(({ label, value }) => (
               <button
                 key={value}
-                onClick={() => updateSetting("nonstop_delay_secs", String(value))}
+                onClick={() => updateInterval("nonstop_delay_secs", String(value))}
                 className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all border
                   ${nonstopDelay === value
                     ? "pill-active border-transparent shadow-sm"
@@ -215,13 +156,6 @@ export default function IntervalPicker() {
             ))}
           </div>
         </div>
-      )}
-
-      {/* Pause */}
-      {mode === "pause" && (
-        <p className="text-xs text-gray-400 italic">
-          No new cards will appear while paused.
-        </p>
       )}
     </div>
   );

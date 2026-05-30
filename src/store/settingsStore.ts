@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type { Settings, LanguageProfile } from "../types";
 
 interface SettingsStore {
@@ -17,10 +18,11 @@ interface SettingsStore {
 
 const defaults: Settings = {
   interval_mode: "timed",
+  previous_mode: "timed",
   timed_session_mins: "60",
   timed_interval_secs: "300",
   timed_session_end_at: "0",
-  nonstop_delay_secs: "3",
+  nonstop_delay_secs: "1",
   pet_image_path: "bundled",
   window_pos_x: "1200",
   window_pos_y: "100",
@@ -65,6 +67,10 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     try {
       await invoke("set_setting", { key, value });
       set((s) => ({ settings: { ...s.settings, [key]: value } }));
+      if (key === "active_language") {
+        await emit("active-language-changed", value);
+      }
+      await emit("settings-updated", { key, value });
     } catch (e) {
       console.error("Failed to save setting", e);
     }

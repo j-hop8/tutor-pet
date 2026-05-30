@@ -14,6 +14,7 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
   const [match, setMatch] = useState<MatchState>("idle");
   const inputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
+  const correctFiredRef = useRef(false);
 
   const isJapanese = language === "japanese";
   const fontClass = isJapanese ? "font-jp" : "";
@@ -32,6 +33,7 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
   useEffect(() => {
     setValue("");
     setMatch("idle");
+    correctFiredRef.current = false;
     setTimeout(() => inputRef.current?.focus(), 80);
   }, [word]);
 
@@ -44,7 +46,10 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
 
     if (isCorrect(v)) {
       setMatch("correct");
-      setTimeout(onCorrect ?? onDismiss, 500);
+      if (!correctFiredRef.current) {
+        correctFiredRef.current = true;
+        setTimeout(onCorrect ?? onDismiss, 500);
+      }
     } else if (isPrefix(v)) {
       setMatch("idle");
     } else {
@@ -59,7 +64,10 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
     const v = e.currentTarget.value;
     if (isCorrect(v)) {
       setMatch("correct");
-      setTimeout(onCorrect ?? onDismiss, 500);
+      if (!correctFiredRef.current) {
+        correctFiredRef.current = true;
+        setTimeout(onCorrect ?? onDismiss, 500);
+      }
     } else if (isPrefix(v)) {
       setMatch("idle");
     } else {
@@ -68,8 +76,14 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") onDismiss();
-    if (e.key === "Enter" && match === "correct") (onCorrect ?? onDismiss)();
+    if (e.key === "Escape") { onDismiss(); return; }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (match === "correct" && !correctFiredRef.current) {
+        correctFiredRef.current = true;
+        (onCorrect ?? onDismiss)();
+      }
+    }
   };
 
   const borderColor =
@@ -92,6 +106,7 @@ export default function TypingInput({ word, language, onDismiss, onCorrect }: Pr
         className={`flex-1 px-3 py-1.5 rounded-lg border text-sm ${fontClass} outline-none transition-colors ${borderColor}`}
       />
       <button
+        type="button"
         onClick={onDismiss}
         title="Dismiss (Esc)"
         className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 text-sm font-medium transition-colors active:scale-95"

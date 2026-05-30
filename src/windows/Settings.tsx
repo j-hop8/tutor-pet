@@ -107,7 +107,7 @@ export default function Settings() {
   );
 
   return (
-    <div className="flex h-full bg-gray-50">
+    <div className="flex h-screen bg-gray-50">
       {/* Sidebar */}
       <nav className="w-36 bg-white border-r border-gray-200 flex flex-col pt-4 gap-1 px-2 shrink-0">
         <div className="px-2 mb-2">

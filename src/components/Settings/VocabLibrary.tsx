@@ -11,7 +11,7 @@ const REVIEW_OPTIONS = [
   { label: "≥ 10 reviews", min: 10 },
 ];
 
-type DateFilter = "all" | "today" | "this_week";
+type DateFilter = "all" | "today" | "this_week" | "older_2w";
 
 function startOfDay(d: Date) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -22,8 +22,9 @@ function matchesDateFilter(createdAt: string, dateFilter: DateFilter): boolean {
   const t = new Date(createdAt).getTime();
   const todayStart = startOfDay(new Date());
   if (dateFilter === "today") return t >= todayStart;
-  // this_week: last 7 days
-  return t >= todayStart - 6 * 24 * 60 * 60 * 1000;
+  if (dateFilter === "this_week") return t >= todayStart - 6 * 24 * 60 * 60 * 1000;
+  // older_2w: created more than 14 days ago — useful for cleaning up stale items
+  return t < todayStart - 14 * 24 * 60 * 60 * 1000;
 }
 
 const RENDER_CAP = 200;
@@ -140,7 +141,7 @@ export default function VocabLibrary() {
 
       {/* Date filter */}
       <div className="flex gap-1">
-        {(["all", "today", "this_week"] as DateFilter[]).map((d) => (
+        {(["all", "today", "this_week", "older_2w"] as DateFilter[]).map((d) => (
           <button
             key={d}
             onClick={() => setDateFilter(d)}
@@ -150,7 +151,7 @@ export default function VocabLibrary() {
                 : "bg-gray-100 text-gray-500 hover:bg-gray-200"
             }`}
           >
-            {d === "all" ? "All" : d === "today" ? "Today" : "This week"}
+            {d === "all" ? "All" : d === "today" ? "Today" : d === "this_week" ? "This week" : "Before 2 weeks"}
           </button>
         ))}
       </div>

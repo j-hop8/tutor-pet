@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -8,10 +10,17 @@ use tauri::{
 };
 use tutor_pet_lib::{
     commands::{audio::*, import::*, pets::*, settings::*, vocab::*},
-    db::schema,
+    db::{queries, schema},
     services::scheduler,
-    AppState,
+    AppState, SchedulerState,
 };
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 fn main() {
     tauri::Builder::default()
@@ -38,7 +47,6 @@ fn main() {
 
             // Auto-expire old vocabulary if enabled
             {
-                use tutor_pet_lib::db::queries;
                 let enabled = queries::get_setting(&conn, &format!(
                     "{}_auto_expire_enabled",
                     queries::get_setting(&conn, "active_language").ok().flatten().unwrap_or_else(|| "japanese".to_string())
@@ -55,6 +63,12 @@ fn main() {
 
             let state = Arc::new(Mutex::new(AppState { conn }));
             app.manage(state);
+
+            // Scheduler state: tracks when to fire the next popup
+            let sched_state = Arc::new(SchedulerState {
+                next_card_at: AtomicU64::new(0),
+            });
+            app.manage(sched_state);
 
             // ── 2. System tray ──────────────────────────────────────────
             let show_card = MenuItem::with_id(app, "show_card", "Show Card", true, None::<&str>)?;
@@ -79,10 +93,54 @@ fn main() {
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show_card" => {
-                        if let Some(w) = app.get_webview_window("card") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
+                        // Resume from pause: if user paused via VocabCard ✕, restore the prior mode
+                        {
+                            let state = app.state::<Arc<Mutex<AppState>>>();
+                            let state = state.lock().unwrap();
+                            let current = queries::get_setting(&state.conn, "interval_mode")
+                                .unwrap_or(None).unwrap_or_else(|| "timed".to_string());
+                            if current == "pause" {
+                                let prev = queries::get_setting(&state.conn, "previous_mode")
+                                    .unwrap_or(None).unwrap_or_else(|| "timed".to_string());
+                                let _ = queries::set_setting(&state.conn, "interval_mode", &prev);
+                            }
                         }
+
+                        // Reset the schedule based on current settings, then show card immediately
+                        let (mode, interval_secs, nonstop_delay_secs, session_mins) = {
+                            let state = app.state::<Arc<Mutex<AppState>>>();
+                            let state = state.lock().unwrap();
+                            let mode = queries::get_setting(&state.conn, "interval_mode")
+                                .unwrap_or(None).unwrap_or_else(|| "timed".to_string());
+                            let interval = queries::get_setting(&state.conn, "timed_interval_secs")
+                                .unwrap_or(None).unwrap_or_else(|| "300".to_string())
+                                .parse::<f64>().unwrap_or(300.0).max(0.0) as u64;
+                            let nonstop_delay = queries::get_setting(&state.conn, "nonstop_delay_secs")
+                                .unwrap_or(None).unwrap_or_else(|| "1".to_string())
+                                .parse::<f64>().unwrap_or(1.0).max(0.0) as u64;
+                            let session_mins = queries::get_setting(&state.conn, "timed_session_mins")
+                                .unwrap_or(None).unwrap_or_else(|| "60".to_string())
+                                .parse::<u64>().unwrap_or(60);
+                            (mode, interval, nonstop_delay, session_mins)
+                        };
+
+                        let now = now_secs();
+                        let sched = app.state::<Arc<SchedulerState>>();
+
+                        if mode == "timed" {
+                            // Restart the session from now
+                            let new_end = now + session_mins * 60;
+                            let state = app.state::<Arc<Mutex<AppState>>>();
+                            let state = state.lock().unwrap();
+                            let _ = queries::set_setting(&state.conn, "timed_session_end_at", &new_end.to_string());
+                            // Next auto-popup is one full interval from now
+                            sched.next_card_at.store(now + interval_secs, Ordering::SeqCst);
+                        } else if mode == "nonstop" {
+                            sched.next_card_at.store(now + nonstop_delay_secs, Ordering::SeqCst);
+                        }
+
+                        // Explicit user action: always bring the card to the front.
+                        scheduler::show_card(app, true);
                     }
                     "settings" => {
                         if let Some(w) = app.get_webview_window("settings") {
@@ -144,6 +202,7 @@ fn main() {
             show_card_window,
             hide_card_window,
             open_settings_window,
+            scheduler::reset_countdown,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tutor Pet");

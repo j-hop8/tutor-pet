@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition } from "@tauri-apps/api/dpi";
@@ -14,19 +14,35 @@ const FOLDER_PREFIX = "folder:";
 
 export default function VocabCard() {
   const { card, loading, fetchNext, markReviewed } = useVocabCard();
-  const { settings, loadSettings, loaded } = useSettingsStore();
+  const { settings, loadSettings, loaded, updateSetting } = useSettingsStore();
   const [resolvedPetPath, setResolvedPetPath] = useState(settings.pet_image_path);
   const rootRef = useRef<HTMLDivElement>(null);
+  const lastLanguageRef = useRef<string>("");
   // Tracks whether we already tried auto-starting a random article (prevents infinite retry)
   const [randomAttempted, setRandomAttempted] = useState(false);
+  const [showPauseDialog, setShowPauseDialog] = useState(false);
 
   const { langSetting } = useSettingsStore();
   const practiceUrl = langSetting("practice_article_url");
-  const isPractice = !!practiceUrl;
+  const practiceMode = langSetting("practice_mode");
+  const isPractice = !!practiceUrl && practiceMode !== "random";
 
   useEffect(() => {
     if (!loaded) loadSettings();
   }, [loaded, loadSettings]);
+
+  // Re-fetch the card when the user switches to a different language
+  useEffect(() => {
+    if (!loaded) return;
+    const lang = settings.active_language;
+    if (lastLanguageRef.current === "") {
+      lastLanguageRef.current = lang;
+      return;
+    }
+    if (lastLanguageRef.current === lang) return;
+    lastLanguageRef.current = lang;
+    fetchNext();
+  }, [settings.active_language, loaded, fetchNext]);
 
   // In random mode: when there's no card and no active practice, auto-start a random article.
   // Reset the attempt flag whenever a card appears so it can fire again later.
@@ -40,6 +56,16 @@ export default function VocabCard() {
     });
   }, [loading, card, isPractice, randomAttempted, loadSettings, langSetting]);
 
+  // When the Settings window switches languages, reload settings so this window's
+  // store picks up the new active_language and the language-change effect fires fetchNext().
+  useEffect(() => {
+    const unlisten = listen("active-language-changed", () => {
+      setRandomAttempted(false);
+      loadSettings();
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, [loadSettings]);
+
   // When the backend pushes a new card (e.g. practice started from the Settings window),
   // sync the settings store so isPractice reflects the new practice_article_url.
   useEffect(() => {
@@ -47,11 +73,11 @@ export default function VocabCard() {
     return () => { unlisten.then(fn => fn()); };
   }, [loadSettings]);
 
-  // Make window draggable by the background area
+  // Sync settings changes made in the Settings window (separate webview, separate store).
   useEffect(() => {
-    const win = getCurrentWindow();
-    win.setResizable(false).catch(() => {});
-  }, []);
+    const unlisten = listen("settings-updated", () => { loadSettings(); });
+    return () => { unlisten.then(fn => fn()); };
+  }, [loadSettings]);
 
   // Persist window position after each drag
   useEffect(() => {
@@ -70,22 +96,24 @@ export default function VocabCard() {
     };
   }, []);
 
-  // Auto-resize window height to fit content
+  // Auto-resize window height to fit the card's natural content (plus shadow clearance).
+  // Measure the card element itself, not the window/body, so the window height never
+  // feeds back into the measurement (which would grow the window without bound).
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     const win = getCurrentWindow();
-    // shadow-2xl extends ~36px below the border box; offsetHeight includes border
     const SHADOW_CLEARANCE = 36;
-    const observer = new ResizeObserver(() => {
-      const h = el.offsetHeight;
+    const resize = () => {
+      const h = el.scrollHeight;
       if (h <= 0) return;
       win.outerPosition().then((pos) => {
         win.setSize(new LogicalSize(420, h + SHADOW_CLEARANCE)).then(() => {
           win.setPosition(new PhysicalPosition(pos.x, pos.y));
         });
       });
-    });
+    };
+    const observer = new ResizeObserver(resize);
     observer.observe(el);
     return () => observer.disconnect();
   }, [card]);
@@ -108,21 +136,39 @@ export default function VocabCard() {
   };
 
   const handleDismiss = async () => {
-    if (card) {
-      await markReviewed(card.id);
+    if (card) await markReviewed(card.id);
+    const next = await fetchNext();
+    // A round just finished if there's no next card. The backend may have auto-started
+    // a by_article session during fetchNext, so re-sync settings before deciding — then
+    // keep the window visible to show the round-complete popup.
+    if (!next) {
+      await loadSettings();
+      const url = langSetting("practice_article_url");
+      if (!!url && langSetting("practice_mode") !== "random") return;
     }
-    await fetchNext();
-    if (!isPractice) await invoke("hide_card_window");
+    await invoke("reset_countdown");
+    await invoke("hide_card_window");
   };
 
-  const handleCorrect = async () => {
-    if (card) {
-      await markReviewed(card.id);
+  // ✕ button: open the custom pause-confirmation dialog (the actual pause happens on confirm).
+  const handleClose = () => setShowPauseDialog(true);
+
+  const confirmPause = async () => {
+    setShowPauseDialog(false);
+    const current = settings.interval_mode;
+    if (current && current !== "pause") {
+      await updateSetting("previous_mode", current);
     }
-    const delaySecs = parseInt(settings.nonstop_delay_secs, 10) || 3;
-    await new Promise((r) => setTimeout(r, delaySecs * 1000));
-    await fetchNext();
+    await updateSetting("interval_mode", "pause");
+    await invoke("hide_card_window");
   };
+
+  const petSrc =
+    resolvedPetPath === "bundled" || resolvedPetPath === ""
+      ? "/assets/pets/default_pet.png"
+      : resolvedPetPath.startsWith("http") || resolvedPetPath.startsWith("data:")
+      ? resolvedPetPath
+      : convertFileSrc(resolvedPetPath);
 
   const clearPracticeLocally = () =>
     useSettingsStore.setState((s) => {
@@ -209,7 +255,7 @@ export default function VocabCard() {
           Open Settings
         </button>
         <button
-          onClick={() => invoke("hide_card_window")}
+          onClick={handleClose}
           className="text-xs text-gray-400 hover:text-gray-600 transition-colors"
         >
           Close
@@ -219,7 +265,7 @@ export default function VocabCard() {
   }
 
   return (
-    <div ref={rootRef} className="flex flex-col bg-white/95 backdrop-blur-sm rounded-2xl shadow-2xl border border-gray-100 animate-fade-in">
+    <div ref={rootRef} className="relative flex flex-col bg-white rounded-2xl shadow-2xl border border-gray-100 animate-fade-in">
       {/* Practice mode banner */}
       {isPractice && (
         <div className="flex items-center justify-between px-3 pt-2 pb-1 accent-soft-bg rounded-t-2xl border-b accent-soft-border shrink-0">
@@ -256,8 +302,8 @@ export default function VocabCard() {
           </svg>
         </div>
         <button
-          onClick={() => invoke("hide_card_window")}
-          title="Close"
+          onClick={handleClose}
+          title="Close (pause)"
           className="w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-400 transition-colors text-xs font-bold leading-none shrink-0"
         >
           ✕
@@ -299,7 +345,7 @@ export default function VocabCard() {
             word={card.word}
             language={card.language}
             onDismiss={handleDismiss}
-            onCorrect={!loaded || settings.interval_mode === "nonstop" || isPractice ? handleCorrect : undefined}
+            onCorrect={handleDismiss}
           />
         </div>
 
@@ -310,6 +356,42 @@ export default function VocabCard() {
           </p>
         )}
       </div>
+
+      {showPauseDialog && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center rounded-2xl bg-black/30 backdrop-blur-sm animate-fade-in">
+          <div className="mx-4 w-full max-w-[320px] rounded-2xl bg-white shadow-2xl border border-gray-100 overflow-hidden">
+            <div className="flex flex-col items-center px-5 pt-5 pb-4 gap-3">
+              <img
+                src={petSrc}
+                alt="Tutor Pet"
+                draggable={false}
+                className="w-20 h-20 object-contain drop-shadow-md select-none"
+              />
+              <div className="text-center">
+                <h2 className="text-sm font-semibold text-gray-800">Pause Tutor Pet?</h2>
+                <p className="mt-1 text-xs text-gray-500 leading-snug">
+                  The system will stop. To turn it back on, click the tray icon and select <span className="font-medium text-gray-600">Show Card</span>.
+                </p>
+              </div>
+            </div>
+            <div className="flex border-t border-gray-100">
+              <button
+                onClick={() => setShowPauseDialog(false)}
+                className="flex-1 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <div className="w-px bg-gray-100" />
+              <button
+                onClick={confirmPause}
+                className="flex-1 px-4 py-2.5 text-sm font-medium text-red-500 hover:bg-red-50 transition-colors"
+              >
+                Pause
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

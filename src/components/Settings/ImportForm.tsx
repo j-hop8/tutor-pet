@@ -30,7 +30,7 @@ const TARGET_LANGUAGES = [
 ];
 
 const AGENT_PROMPT =
-  "Import new vocabulary from the news website into Tutor Pet. Use the MCP tools to discover articles, scrape each one, and extract vocabulary.";
+  "Import new vocabulary from the news website into Tutor Pet. Use the MCP tools to discover articles, scrape each one, and extract vocabulary. Import up to the daily article quota reported by get_article_links — do NOT skip just because many words are already pending or unreviewed in the library.";
 
 interface FileResult {
   name: string;

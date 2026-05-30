@@ -49,12 +49,6 @@ export default function ArticleGroups() {
 
   const handleSetMode = async (mode: "by_article" | "random") => {
     await updateLangSetting("practice_mode", mode);
-    if (mode === "random") {
-      invoke("start_random_article_practice");
-    } else {
-      // Stop any active session when switching back to by-article
-      invoke("stop_article_practice");
-    }
   };
 
   const displayed = groups.filter((g) => {
@@ -161,41 +155,37 @@ export default function ArticleGroups() {
                   }`}
               >
                 {/* Title row */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="text-sm font-medium text-gray-800 truncate">
-                        {group.title ?? "(untitled)"}
-                      </p>
-                      {today && (
-                        <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full badge-accent">
-                          New
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[11px] text-gray-400">
-                        {formatDate(group.created_at)}
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-800 truncate">
+                    {group.title ?? "(untitled)"}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                    {today && (
+                      <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full badge-accent">
+                        New
                       </span>
-                      {group.url && (
-                        <span className="text-[11px] text-gray-400 truncate">
-                          {group.url}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {/* Practice button: only in by-article mode, only for unfinished articles */}
-                    {!isRandom && !isComplete && group.url && (
-                      <button
-                        onClick={() => handlePractice(group.url!)}
-                        className="px-3 py-1 rounded-lg text-xs font-medium btn-accent transition-colors"
-                      >
-                        Practice
-                      </button>
                     )}
-                    {isComplete && group.url && (
+                    <span className="shrink-0 text-[11px] text-gray-400">
+                      {formatDate(group.created_at)}
+                    </span>
+                    {group.url && (
+                      <span className="text-[11px] text-gray-400 truncate">
+                        {group.url}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Action buttons row */}
+                {!isRandom && group.url && (
+                  <div className="flex items-center gap-1.5 justify-end">
+                    <button
+                      onClick={() => handlePractice(group.url!)}
+                      className="px-3 py-1 rounded-lg text-xs font-medium btn-accent transition-colors"
+                    >
+                      Practice
+                    </button>
+                    {isComplete && (
                       <button
                         onClick={() => handleOpenUrl(group.url!)}
                         className="px-3 py-1 rounded-lg text-xs font-medium
@@ -205,7 +195,7 @@ export default function ArticleGroups() {
                       </button>
                     )}
                   </div>
-                </div>
+                )}
 
                 {/* Progress bar */}
                 <div>

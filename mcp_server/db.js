@@ -46,9 +46,19 @@ export function getUserLanguages() {
         db.prepare("SELECT value FROM settings WHERE key = ?").get(`${lang.id}_max_vocab_count`)?.value ?? "20",
         10
       );
+      const maxPerDay = parseInt(
+        db.prepare("SELECT value FROM settings WHERE key = ?").get(`${lang.id}_max_articles_per_day`)?.value ?? "5",
+        10
+      );
       const pending = db.prepare(
         "SELECT COUNT(*) AS cnt FROM vocabulary_items WHERE language = ? AND last_reviewed_at IS NULL"
       ).get(lang.id)?.cnt ?? 0;
+      const articlesToday = db.prepare(
+        `SELECT COUNT(DISTINCT url) AS cnt FROM vocabulary_items
+         WHERE language = ? AND url IS NOT NULL
+           AND date(created_at) = date('now','localtime')`
+      ).get(lang.id)?.cnt ?? 0;
+      const remaining = Math.max(0, maxPerDay - articlesToday);
 
       return {
         id: lang.id,
@@ -57,9 +67,28 @@ export function getUserLanguages() {
         translate_language: translateLang,
         max_vocab_count: maxVocab,
         pending_count: pending,
-        capacity_reached: pending >= maxVocab,
+        max_articles_per_day: maxPerDay,
+        articles_today: articlesToday,
+        remaining,
+        // A language is "full" only when today's article limit is reached.
+        // Pending/unreviewed word count no longer blocks importing.
+        capacity_reached: articlesToday >= maxPerDay,
       };
     });
+  } finally {
+    db.close();
+  }
+}
+
+export function countArticlesToday(language) {
+  const db = getDb();
+  try {
+    const row = db.prepare(
+      `SELECT COUNT(DISTINCT url) AS cnt FROM vocabulary_items
+       WHERE language = ? AND url IS NOT NULL
+         AND date(created_at) = date('now','localtime')`
+    ).get(language);
+    return row?.cnt ?? 0;
   } finally {
     db.close();
   }
