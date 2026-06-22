@@ -53,6 +53,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../mcp_server": "mcp_server"
+    },
     "macOS": {
       "entitlements": null,
       "exceptionDomain": "",
